@@ -77,7 +77,11 @@ export function createOverlay({ onReplay, onToggleSound, onModeChange, mode = 'd
   }
   if (modeAccent) {
     modeAccent.addEventListener('click', () => {
-      if (soundMode === 'accent') return;
+      // 已选中「点缀音效」时再次点击：重试/重播背景音乐
+      if (soundMode === 'accent') {
+        if (onModeChange) onModeChange('accent');
+        return;
+      }
       soundMode = 'accent';
       setModeUi();
       if (onModeChange) onModeChange('accent');

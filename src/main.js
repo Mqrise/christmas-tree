@@ -40,15 +40,41 @@ const GIFT_CAM = { dist: 8.6, theta: -0.1, elev: 0.12, targetY: 2.62 };
 
 function main() {
   const canvas = document.getElementById('stage');
+  const audio = new AudioEngine();
+  audio.preloadMusic(bgmUrl);
 
-  let stageRenderer;
-  try {
-    stageRenderer = new StageRenderer(canvas, { onTierChange: applyTier });
-  } catch (err) {
-    document.getElementById('fallback').hidden = false;
-    document.getElementById('modal').style.display = 'none';
-    return;
-  }
+  // 移动端音频解锁：任意触摸/点击/按键都尝试恢复音频（浏览器要求必须在用户手势内）
+  const tryUnlockAudio = () => audio.unlock();
+  ['pointerdown', 'touchstart', 'click', 'keydown'].forEach((ev) => {
+    window.addEventListener(ev, tryUnlockAudio, { passive: true });
+  });
+  // 微信内置浏览器：JSBridge 就绪后再尝试恢复一次
+  const onWeChatReady = () => audio.resume();
+  if (window.WeixinJSBridge) onWeChatReady();
+  else document.addEventListener('WeixinJSBridgeReady', onWeChatReady, false);
+
+  let startShow = null;
+  let pendingName = null;
+  createModal({
+    onStart: (name) => {
+      audio.unlock();
+      // 点击开始即播放背景音乐（默认即「点缀音效」模式）
+      audio.startMusic();
+      if (startShow) startShow(name);
+      else pendingName = name;
+    },
+  });
+
+  // 延后到首屏绘制后再初始化 3D 场景，让姓名弹窗立即可见、可输入
+  const boot = () => {
+    let stageRenderer;
+    try {
+      stageRenderer = new StageRenderer(canvas, { onTierChange: applyTier });
+    } catch (err) {
+      document.getElementById('fallback').hidden = false;
+      document.getElementById('modal').style.display = 'none';
+      return;
+    }
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 900);
@@ -119,9 +145,6 @@ function main() {
   let aliveHintShown = false;
   let beatTick = -1;
 
-  const audio = new AudioEngine();
-  audio.preloadMusic(bgmUrl);
-
   const overlay = createOverlay({
     onReplay: () => replay(),
     onToggleSound: (muted) => {
@@ -132,16 +155,6 @@ function main() {
     mode: audio.mode,
   });
   overlay.setMuted(audio.muted);
-
-  // 移动端音频解锁：任意触摸/点击/按键都尝试恢复 AudioContext（浏览器要求必须在用户手势内）
-  const tryUnlockAudio = () => audio.unlock();
-  ['pointerdown', 'touchstart', 'click', 'keydown'].forEach((ev) => {
-    window.addEventListener(ev, tryUnlockAudio, { passive: true });
-  });
-  // 微信内置浏览器：JSBridge 就绪后再尝试恢复一次
-  const onWeChatReady = () => audio.resume();
-  if (window.WeixinJSBridge) onWeChatReady();
-  else document.addEventListener('WeixinJSBridgeReady', onWeChatReady, false);
   audio.onRunning = () => overlay.hideAudioHint();
 
   const input = new InputController(canvas, {
@@ -782,24 +795,20 @@ function main() {
     timeline.go('GIFT_CLOSED');
   }
 
-  createModal({
-    onStart: (name) => {
-      S.name = name;
-      // 仅「婉婷」触发专属的圆盘 → 心跳爱心 → 表白 → 回归圣诞树流程
-      S.heart = name === '婉婷';
-      ctx.heart = S.heart;
-      overlay.setName(name);
-      overlay.setPoem(name);
-      audio.unlock();
-      // 点击开始即播放背景音乐（仅「点缀音效」模式生效）
-      audio.startMusic();
-      // 若音频仍被浏览器拦截（AudioContext 处于 suspended），提示轻触屏幕开启声音
-      setTimeout(() => {
-        if (!audio.muted && audio.ctx && audio.ctx.state !== 'running') overlay.showAudioHint();
-      }, 700);
-      timeline.go('GIFT_CLOSED');
-    },
-  });
+  // 姓名确认后启动整场演出（场景尚未初始化完成时会暂存名字，初始化完自动开始）
+  startShow = (name) => {
+    S.name = name;
+    // 仅「婉婷」触发专属的圆盘 → 心跳爱心 → 表白 → 回归圣诞树流程
+    S.heart = name === '婉婷';
+    ctx.heart = S.heart;
+    overlay.setName(name);
+    overlay.setPoem(name);
+    // 若音频仍被浏览器拦截（AudioContext 处于 suspended），提示轻触屏幕开启声音
+    setTimeout(() => {
+      if (!audio.muted && audio.ctx && audio.ctx.state !== 'running') overlay.showAudioHint();
+    }, 700);
+    timeline.go('GIFT_CLOSED');
+  };
 
   // ---------- 主循环 ----------
   function applyScene() {
@@ -881,6 +890,18 @@ function main() {
 
   // 开发环境下暴露当前阶段，便于自动化验收
   if (import.meta.env.DEV) window.__xmasState = () => timeline.currentName;
+
+  // 若用户在场景初始化完成前就已点击开始，这里补启动
+  if (pendingName) {
+    const n = pendingName;
+    pendingName = null;
+    startShow(n);
+  }
+  };
+
+  // 先让浏览器完成弹窗首帧绘制，再初始化 3D 场景
+  if (window.requestAnimationFrame) requestAnimationFrame(() => setTimeout(boot, 0));
+  else setTimeout(boot, 0);
 }
 
 main();

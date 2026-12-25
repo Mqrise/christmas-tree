@@ -1,7 +1,7 @@
 // WebAudio 程序化音效：铃音、开盒、生长琶音、铃音旋律、爆散、雪夜环境声
 const STORAGE_KEY = 'xmas-muted';
-// 音效模式：default = 默认音效（程序化合成）；accent = 点缀音效（视频背景音乐）
-// 每次进入页面固定从「默认音效」开始，不持久化模式选择
+// 音效模式：default = 默认音效（程序化合成）；accent = 点缀音效（背景音乐）
+// 每次进入页面固定从「点缀音效」开始，不持久化模式选择
 
 // 音阶（C 大调五声 + 高音区），用于球饰与生长琶音
 const SCALE = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98, 1760.0];
@@ -14,7 +14,7 @@ export class AudioEngine {
     this.noiseBuffer = null;
     this.ambient = null;
     this.muted = localStorage.getItem(STORAGE_KEY) === '1';
-    this.mode = 'default';
+    this.mode = 'accent';
     try {
       // 清理旧版本持久化的音效模式，避免残留
       localStorage.removeItem('xmas-sound-mode');
@@ -26,6 +26,7 @@ export class AudioEngine {
     this.musicUrl = null;
     this._audioEl = null;
     this._musicWanted = false;
+    this._musicShouldPlay = false;
     this._musicWasPlaying = false;
     this.onRunning = null;
     this._applyAudioSession();
@@ -48,6 +49,8 @@ export class AudioEngine {
   // 必须在用户手势中调用；可重复调用（会尝试恢复被挂起的 AudioContext）
   unlock() {
     this._applyAudioSession();
+    // 首次用户手势内创建音频元素，满足部分移动端浏览器的严格策略
+    if (this.musicUrl) this._ensureAudioEl();
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
@@ -73,10 +76,14 @@ export class AudioEngine {
       this._notifyRunning();
     }
     this.unlocked = true;
-    // 若此前点缀音效因浏览器策略被拒，在下一次用户手势里重试
-    if (this._musicWanted && this.mode === 'accent') {
-      this._musicWanted = false;
-      this.startMusic();
+    // 点缀音效应播放但当前处于暂停/被拦截状态时，在下一次用户手势里重试
+    if (this.mode === 'accent') {
+      const el = this._audioEl;
+      const stalled = el && this._musicShouldPlay && el.paused && !el.ended;
+      if (this._musicWanted || stalled) {
+        this._musicWanted = false;
+        this.startMusic();
+      }
     }
   }
 
@@ -128,11 +135,15 @@ export class AudioEngine {
     if (this.mode !== 'accent') return;
     const el = this._ensureAudioEl();
     if (!el) return;
+    this._musicShouldPlay = true;
     el.muted = this.muted;
-    try {
-      el.currentTime = 0;
-    } catch (e) {
-      // 忽略
+    // 仅在已有元数据时归零，避免未加载完成时设置 currentTime 导致部分移动端播放失败
+    if (el.readyState > 0) {
+      try {
+        el.currentTime = 0;
+      } catch (e) {
+        // 忽略
+      }
     }
     const p = el.play();
     if (p && p.catch) {
@@ -145,6 +156,7 @@ export class AudioEngine {
 
   stopMusic() {
     this._musicWanted = false;
+    this._musicShouldPlay = false;
     if (!this._audioEl) return;
     try {
       this._audioEl.pause();
