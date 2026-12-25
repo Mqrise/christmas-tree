@@ -22,17 +22,11 @@ export class AudioEngine {
       // 忽略
     }
     this.unlocked = false;
-    // 点缀音效（背景音乐）：一次性播放，不循环
-    this.musicData = null;
-    this.musicBuffer = null;
-    this.musicGain = null;
-    this.musicSource = null;
-    this.musicPending = false;
-    this._decoding = false;
+    // 点缀音效（背景音乐）：使用原生 <audio> 播放（移动端最稳），一次性播放、不循环
     this.musicUrl = null;
-    this._decodeFailed = false;
     this._audioEl = null;
-    this._fallbackWasPlaying = false;
+    this._musicWanted = false;
+    this._musicWasPlaying = false;
     this.onRunning = null;
     this._applyAudioSession();
   }
@@ -48,8 +42,6 @@ export class AudioEngine {
 
   _notifyRunning() {
     if (!this.ctx || this.ctx.state !== 'running') return;
-    // 部分手机浏览器要求 AudioContext 处于 running 后才能安全解码音频
-    this._tryDecodeMusic();
     if (this.onRunning) this.onRunning();
   }
 
@@ -69,15 +61,10 @@ export class AudioEngine {
       this.sfx = this.ctx.createGain();
       this.sfx.gain.value = this.mode === 'default' ? 1 : 0;
       this.sfx.connect(this.master);
-      // 背景音乐总线
-      this.musicGain = this.ctx.createGain();
-      this.musicGain.gain.value = 0.9;
-      this.musicGain.connect(this.master);
       this.master.connect(comp);
       comp.connect(this.ctx.destination);
       this.noiseBuffer = this._makeNoise();
       this.ctx.onstatechange = () => this._notifyRunning();
-      this._tryDecodeMusic();
     }
     if (this.ctx.state === 'suspended') {
       const p = this.ctx.resume();
@@ -86,59 +73,33 @@ export class AudioEngine {
       this._notifyRunning();
     }
     this.unlocked = true;
+    // 若此前点缀音效因浏览器策略被拒，在下一次用户手势里重试
+    if (this._musicWanted && this.mode === 'accent') {
+      this._musicWanted = false;
+      this.startMusic();
+    }
   }
 
-  // 预取背景音乐文件（不依赖 AudioContext，可在点击开始前提前下载；失败自动重试一次）
+  // 预取背景音乐：延后到页面加载完成后的空闲时间创建 <audio>，避免与首屏资源抢带宽
   preloadMusic(url) {
     this.musicUrl = url;
-    const load = (retry) => {
-      fetch(url)
-        .then((r) => {
-          if (!r.ok) throw new Error('fetch failed');
-          return r.arrayBuffer();
-        })
-        .then((buf) => {
-          this.musicData = buf;
-          this._tryDecodeMusic();
-        })
-        .catch(() => {
-          if (retry) setTimeout(() => load(false), 1500);
-        });
-    };
-    load(true);
+    const warm = () => this._ensureAudioEl();
+    if (document.readyState === 'complete') setTimeout(warm, 900);
+    else window.addEventListener('load', () => setTimeout(warm, 900), { once: true });
   }
 
-  _tryDecodeMusic() {
-    if (this._decodeFailed || !this.ctx || !this.musicData || this.musicBuffer || this._decoding) return;
-    // 等 AudioContext 恢复运行后再解码，避免 iOS 在 suspended 状态解码失败
-    if (this.ctx.state !== 'running') return;
-    this._decoding = true;
-    const onFail = () => {
-      // 个别移动端 WebView 解码失败时，回退到原生 <audio> 播放
-      this._decoding = false;
-      this._decodeFailed = true;
-      if (this.musicPending) {
-        this.musicPending = false;
-        this._startMusicFallback();
-      }
-    };
-    try {
-      this.ctx.decodeAudioData(
-        this.musicData.slice(0),
-        (buf) => {
-          this.musicBuffer = buf;
-          this.musicData = null;
-          this._decoding = false;
-          if (this.musicPending) {
-            this.musicPending = false;
-            this.startMusic();
-          }
-        },
-        onFail
-      );
-    } catch (e) {
-      onFail();
-    }
+  _ensureAudioEl() {
+    if (this._audioEl || !this.musicUrl) return this._audioEl;
+    const el = new Audio();
+    el.src = this.musicUrl;
+    el.preload = 'auto';
+    el.loop = false;
+    el.playsInline = true;
+    el.setAttribute('playsinline', '');
+    el.volume = 0.9;
+    el.muted = this.muted;
+    this._audioEl = el;
+    return el;
   }
 
   // 切换音效模式：二选一，互斥播放
@@ -165,69 +126,30 @@ export class AudioEngine {
   // 从头播放背景音乐（仅「点缀音效」模式生效，不循环）
   startMusic() {
     if (this.mode !== 'accent') return;
-    if (this._decodeFailed) {
-      this._startMusicFallback();
-      return;
-    }
-    if (!this.ctx) {
-      this.musicPending = true;
-      return;
-    }
-    if (!this.musicBuffer) {
-      this.musicPending = true;
-      this._tryDecodeMusic();
-      return;
-    }
-    this.musicPending = false;
-    if (this.ctx.state === 'suspended') {
-      const p = this.ctx.resume();
-      if (p && p.then) p.then(() => this._notifyRunning()).catch(() => {});
-    }
-    this.stopMusic();
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.musicBuffer;
-    src.loop = false;
-    src.connect(this.musicGain);
-    src.onended = () => {
-      if (this.musicSource === src) this.musicSource = null;
-    };
-    this.musicSource = src;
-    src.start(0);
-  }
-
-  // 原生 <audio> 回退播放（不循环）
-  _startMusicFallback() {
-    if (this.mode !== 'accent' || !this.musicUrl) return;
-    this.stopMusic();
-    if (!this._audioEl) {
-      const el = new Audio(this.musicUrl);
-      el.preload = 'auto';
-      el.playsInline = true;
-      el.loop = false;
-      this._audioEl = el;
-    }
-    const el = this._audioEl;
+    const el = this._ensureAudioEl();
+    if (!el) return;
+    el.muted = this.muted;
     try {
       el.currentTime = 0;
     } catch (e) {
       // 忽略
     }
     const p = el.play();
-    if (p && p.catch) p.catch(() => {});
+    if (p && p.catch) {
+      p.catch(() => {
+        // 被浏览器拦截时记录，等下一次用户手势再重试
+        this._musicWanted = true;
+      });
+    }
   }
 
   stopMusic() {
-    if (this._audioEl && !this._audioEl.paused) {
-      this._audioEl.pause();
-      this._fallbackWasPlaying = false;
-    }
-    if (!this.musicSource) return;
-    const src = this.musicSource;
-    this.musicSource = null;
+    this._musicWanted = false;
+    if (!this._audioEl) return;
     try {
-      src.stop();
+      this._audioEl.pause();
     } catch (e) {
-      // 已停止则忽略
+      // 忽略
     }
   }
 
@@ -239,13 +161,14 @@ export class AudioEngine {
       this.master.gain.cancelScheduledValues(t);
       this.master.gain.setTargetAtTime(muted ? 0 : 0.85, t, 0.05);
     }
+    if (this._audioEl) this._audioEl.muted = muted;
   }
 
   suspend() {
     if (this.ctx && this.ctx.state === 'running') this.ctx.suspend();
     if (this._audioEl && !this._audioEl.paused) {
       this._audioEl.pause();
-      this._fallbackWasPlaying = true;
+      this._musicWasPlaying = true;
     }
   }
 
@@ -254,8 +177,8 @@ export class AudioEngine {
       const p = this.ctx.resume();
       if (p && p.then) p.then(() => this._notifyRunning()).catch(() => {});
     }
-    if (this._fallbackWasPlaying && this._audioEl && this.mode === 'accent') {
-      this._fallbackWasPlaying = false;
+    if (this._musicWasPlaying && this._audioEl && this.mode === 'accent') {
+      this._musicWasPlaying = false;
       const p = this._audioEl.play();
       if (p && p.catch) p.catch(() => {});
     }

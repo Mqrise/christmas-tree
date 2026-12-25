@@ -57,8 +57,9 @@ function main() {
   const shootingStars = createShootingStars();
   const landscape = createLandscape();
   const backdrop = createBackdrop();
-  const snow = createSnow(3200);
-  const tree = createTree(15000);
+  // 按初始画质档位分配粒子上限，移动端减少启动时的粒子构建耗时
+  const snow = createSnow(stageRenderer.tier.snow);
+  const tree = createTree(stageRenderer.tier.treeTotal);
   const gift = createGift();
   const dust = createDust();
   scene.add(

@@ -848,15 +848,21 @@ function makeLayer(z, renderOrder, drawFn) {
   const canvas = document.createElement('canvas');
   canvas.width = REF_W * S;
   canvas.height = REF_H * S;
-  const ctx = canvas.getContext('2d');
-  ctx.scale(S, S);
-  drawFn(ctx);
-
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.minFilter = THREE.LinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = false;
+
+  let drawn = false;
+  const draw = () => {
+    if (drawn) return;
+    drawn = true;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(S, S);
+    drawFn(ctx);
+    tex.needsUpdate = true;
+  };
 
   // 让平面在最终镜头下恰好铺满屏幕，参考图坐标可直接映射为屏幕坐标
   const depth = CAM_Z - z;
@@ -874,7 +880,7 @@ function makeLayer(z, renderOrder, drawFn) {
   mesh.position.set(0, yc, z);
   mesh.renderOrder = renderOrder;
   mesh.frustumCulled = false;
-  return { mesh, mat };
+  return { mesh, mat, draw };
 }
 
 // 绘制参考图三层背景（远景山月 / 中景雪松小屋 / 近景框景松树与右下角情侣）
@@ -889,10 +895,28 @@ export function createBackdrop() {
     l.mesh.visible = false;
     group.add(l.mesh);
   }
+
+  // 首屏绘制完成后再利用空闲时间逐层绘制，避免阻塞弹窗出现（树长成前必然已画完）
+  let next = 0;
+  const schedule = (fn) => {
+    if (window.requestIdleCallback) window.requestIdleCallback(fn, { timeout: 600 });
+    else setTimeout(fn, 80);
+  };
+  const paintNext = () => {
+    if (next >= layers.length) return;
+    layers[next++].draw();
+    if (next < layers.length) schedule(paintNext);
+  };
+  schedule(paintNext);
+
   return {
     group,
     setOpacity(v) {
       const o = Math.max(0, Math.min(1, v));
+      if (o > 0.004) {
+        // 兜底：若背景开始显现时仍有层未绘制，立即补齐
+        while (next < layers.length) layers[next++].draw();
+      }
       for (const l of layers) {
         l.mat.opacity = o;
         l.mesh.visible = o > 0.004;
