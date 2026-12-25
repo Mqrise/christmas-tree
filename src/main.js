@@ -864,8 +864,14 @@ function main() {
     }
   });
 
-  window.addEventListener('resize', resize);
-  window.addEventListener('orientationchange', () => setTimeout(resize, 120));
+  // 移动端地址栏收起/弹出会频繁触发 resize，防抖避免反复重建渲染目标造成卡顿
+  let resizeTimer = 0;
+  const scheduleResize = () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(resize, 150);
+  };
+  window.addEventListener('resize', scheduleResize);
+  window.addEventListener('orientationchange', () => setTimeout(resize, 220));
 
   resize();
   applyTier(stageRenderer.tier);

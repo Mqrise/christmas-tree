@@ -7,11 +7,11 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GRAIN_SHADER } from '../shaders/post.js';
 
 // 画质档位：初始按设备特征选择，运行中帧率过低只降不升
-// 所有档位 resScale 固定 1.0，降档只减粒子数与泛光，不降低分辨率，避免手机端画面发糊
+// resScale 固定 1.0（不牺牲清晰度）；降档只降 DPR 上限、粒子数与泛光分辨率
 export const TIERS = [
-  { name: 'high', dprCap: 2.0, resScale: 1.0, snow: 3200, treeTotal: 15000, grain: 0.018, bloom: 0.36, bloomRadius: 0.42 },
-  { name: 'mid', dprCap: 1.75, resScale: 1.0, snow: 2400, treeTotal: 11500, grain: 0.0, bloom: 0.32, bloomRadius: 0.38 },
-  { name: 'low', dprCap: 1.5, resScale: 1.0, snow: 1500, treeTotal: 9000, grain: 0.0, bloom: 0.28, bloomRadius: 0.34 },
+  { name: 'high', dprCap: 1.5, resScale: 1.0, snow: 2400, treeTotal: 14000, grain: 0.015, bloom: 0.36, bloomRadius: 0.42, bloomScale: 0.75 },
+  { name: 'mid', dprCap: 1.5, resScale: 1.0, snow: 1400, treeTotal: 9000, grain: 0.0, bloom: 0.3, bloomRadius: 0.36, bloomScale: 0.5 },
+  { name: 'low', dprCap: 1.25, resScale: 1.0, snow: 900, treeTotal: 6500, grain: 0.0, bloom: 0.26, bloomRadius: 0.32, bloomScale: 0.4 },
 ];
 
 export function pickInitialTier() {
@@ -52,6 +52,12 @@ export class StageRenderer {
     this.composer = new EffectComposer(this.renderer);
     this.renderPass = new RenderPass(new THREE.Scene(), new THREE.PerspectiveCamera());
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.36, 0.42, 0.8);
+    // 泛光内部按档位比例降分辨率渲染（模糊效果本身不需要全分辨率），显著降低手机端 GPU 填充开销
+    const bloomSetSize = this.bloomPass.setSize.bind(this.bloomPass);
+    this.bloomPass.setSize = (w, h) => {
+      const s = this.tier.bloomScale;
+      bloomSetSize(Math.max(2, Math.round(w * s)), Math.max(2, Math.round(h * s)));
+    };
     this.grainPass = new ShaderPass(GRAIN_SHADER);
     this.outputPass = new OutputPass();
     this.composer.addPass(this.renderPass);
@@ -103,7 +109,7 @@ export class StageRenderer {
     this.renderPass.camera = camera;
     this.grainPass.uniforms.uTime.value = time;
 
-    // 帧率监测：跳过首帧编译/加载阶段，连续两个 2 秒窗口低于 38fps 才降档（只降粒子数，不降分辨率）
+    // 帧率监测：跳过首帧编译/加载阶段，连续两个 2 秒窗口低于 38fps 才降档
     this._warmup += dt;
     this._fpsTime += dt;
     this._fpsFrames += 1;
@@ -111,7 +117,7 @@ export class StageRenderer {
       const fps = this._fpsFrames / this._fpsTime;
       this._fpsTime = 0;
       this._fpsFrames = 0;
-      if (this._warmup >= 3.5) {
+      if (this._warmup >= 2.5) {
         if (fps < 38) this._lowStreak += 1;
         else this._lowStreak = 0;
         if (this._lowStreak >= 2 && this.tierIndex < TIERS.length - 1) {

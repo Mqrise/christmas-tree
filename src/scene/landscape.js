@@ -33,11 +33,11 @@ const GROUND_FRAG = /* glsl */ `
     vec3 col = mix(nearCol, midCol, smoothstep(3.0, 12.0, r));
     col = mix(col, farCol, smoothstep(12.0, 24.0, r));
 
-    // 大面积雪坡起伏（低频、低对比，避免规则纹理）
-    float n = fbm(wp * 0.11 + vec2(4.0, 1.5));
-    col *= 0.84 + 0.32 * n;
-    float drift = fbm(vec2(wp.x * 0.055 + 3.0, wp.y * 0.12 + 1.0));
-    col += vec3(0.01, 0.015, 0.032) * smoothstep(0.42, 0.82, drift);
+    // 大面积雪坡起伏（低频、低对比，避免规则纹理；两层噪声即可）
+    float n = fbm2(wp * 0.11 + vec2(4.0, 1.5));
+    col *= 0.84 + 0.32 * n * 1.06;
+    float drift = fbm2(vec2(wp.x * 0.055 + 3.0, wp.y * 0.12 + 1.0));
+    col += vec3(0.01, 0.015, 0.032) * smoothstep(0.34, 0.74, drift);
     // 细碎雪面闪光
     float fine = noise2(wp * 2.2 + vec2(9.0, 2.0));
     col += vec3(0.05, 0.068, 0.12) * pow(fine, 14.0);

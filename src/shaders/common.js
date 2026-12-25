@@ -28,4 +28,12 @@ export const NOISE_GLSL = /* glsl */ `
     }
     return v;
   }
+
+  // 轻量两层分形噪声：用于大面积背景/极光/雪地，降低手机端逐像素开销
+  float fbm2(vec2 p) {
+    float v = 0.6 * noise2(p);
+    p = mat2(1.6, 1.2, -1.2, 1.6) * p;
+    v += 0.3 * noise2(p);
+    return v;
+  }
 `;

@@ -24,7 +24,7 @@ export const SKY_FRAG = /* glsl */ `
     vec3 col = mix(horizon, mid, smoothstep(0.0, 0.22, h));
     col = mix(col, zenith, smoothstep(0.18, 0.75, h));
     // 淡紫蓝星云
-    float n = fbm(vDir.xz * 2.6 + vec2(uTime * 0.008, 0.0));
+    float n = fbm2(vDir.xz * 2.6 + vec2(uTime * 0.008, 0.0));
     col += vec3(0.005, 0.006, 0.014) * n * smoothstep(0.05, 0.5, h);
     // 开场（礼盒/光球阶段）压暗到近乎纯黑，贴合参考视频的暗场舞台
     col = mix(col, col * 0.12, uDim);

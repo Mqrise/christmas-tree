@@ -27,7 +27,7 @@ export const AURORA_FRAG = /* glsl */ `
   void main() {
     float x = vUv.x;
     float t = uTime * uSpeed + uSeed;
-    float wob = fbm(vec2(x * 2.2 + t, uSeed * 2.0 + uTime * 0.015));
+    float wob = fbm2(vec2(x * 2.2 + t, uSeed * 2.0 + uTime * 0.015));
     float curve = uBaseY + uTilt * (x - 0.5) + sin(x * uCurveFreq + uSeed * 1.9) * uCurveAmp + (wob - 0.5) * 0.07;
     float y = vUv.y - curve;
 
@@ -39,9 +39,9 @@ export const AURORA_FRAG = /* glsl */ `
     // 竖向光柱：细密、柔和、缓慢摆动
     float rays = 0.7 + 0.3 * sin(x * 82.0 + wob * 22.0 + uTime * 0.22 + uSeed * 4.0);
     rays = pow(max(rays, 0.0), 1.9);
-    float streak = fbm(vec2(x * 26.0 + t * 1.1, uSeed * 3.0 + y * 1.4));
+    float streak = fbm2(vec2(x * 26.0 + t * 1.1, uSeed * 3.0 + y * 1.4));
     // 沿弧线的亮度起伏（形成明亮的极光团）
-    float pulse = 0.16 + 0.84 * smoothstep(0.32, 0.7, fbm(vec2(x * 2.4 - t * 0.35, uSeed * 2.3)));
+    float pulse = 0.16 + 0.84 * smoothstep(0.32, 0.7, fbm2(vec2(x * 2.4 - t * 0.35, uSeed * 2.3)));
     // 两端淡出，避免平面边缘硬切
     float xfade = smoothstep(0.0, 0.3, x) * smoothstep(1.0, 0.7, x);
     float yfade = smoothstep(0.0, 0.12, vUv.y) * smoothstep(1.0, 0.84, vUv.y);

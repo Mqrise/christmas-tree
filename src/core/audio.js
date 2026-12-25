@@ -1,7 +1,7 @@
 // WebAudio 程序化音效：铃音、开盒、生长琶音、铃音旋律、爆散、雪夜环境声
 const STORAGE_KEY = 'xmas-muted';
 // 音效模式：default = 默认音效（程序化合成）；accent = 点缀音效（视频背景音乐）
-const MODE_KEY = 'xmas-sound-mode';
+// 每次进入页面固定从「默认音效」开始，不持久化模式选择
 
 // 音阶（C 大调五声 + 高音区），用于球饰与生长琶音
 const SCALE = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98, 1760.0];
@@ -14,7 +14,13 @@ export class AudioEngine {
     this.noiseBuffer = null;
     this.ambient = null;
     this.muted = localStorage.getItem(STORAGE_KEY) === '1';
-    this.mode = localStorage.getItem(MODE_KEY) === 'accent' ? 'accent' : 'default';
+    this.mode = 'default';
+    try {
+      // 清理旧版本持久化的音效模式，避免残留
+      localStorage.removeItem('xmas-sound-mode');
+    } catch (e) {
+      // 忽略
+    }
     this.unlocked = false;
     // 点缀音效（背景音乐）：一次性播放，不循环
     this.musicData = null;
@@ -41,7 +47,10 @@ export class AudioEngine {
   }
 
   _notifyRunning() {
-    if (this.ctx && this.ctx.state === 'running' && this.onRunning) this.onRunning();
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    // 部分手机浏览器要求 AudioContext 处于 running 后才能安全解码音频
+    this._tryDecodeMusic();
+    if (this.onRunning) this.onRunning();
   }
 
   // 必须在用户手势中调用；可重复调用（会尝试恢复被挂起的 AudioContext）
@@ -79,56 +88,78 @@ export class AudioEngine {
     this.unlocked = true;
   }
 
-  // 预取背景音乐文件（不依赖 AudioContext，可在点击开始前提前下载）
+  // 预取背景音乐文件（不依赖 AudioContext，可在点击开始前提前下载；失败自动重试一次）
   preloadMusic(url) {
     this.musicUrl = url;
-    fetch(url)
-      .then((r) => r.arrayBuffer())
-      .then((buf) => {
-        this.musicData = buf;
-        this._tryDecodeMusic();
-      })
-      .catch(() => {});
+    const load = (retry) => {
+      fetch(url)
+        .then((r) => {
+          if (!r.ok) throw new Error('fetch failed');
+          return r.arrayBuffer();
+        })
+        .then((buf) => {
+          this.musicData = buf;
+          this._tryDecodeMusic();
+        })
+        .catch(() => {
+          if (retry) setTimeout(() => load(false), 1500);
+        });
+    };
+    load(true);
   }
 
   _tryDecodeMusic() {
     if (this._decodeFailed || !this.ctx || !this.musicData || this.musicBuffer || this._decoding) return;
+    // 等 AudioContext 恢复运行后再解码，避免 iOS 在 suspended 状态解码失败
+    if (this.ctx.state !== 'running') return;
     this._decoding = true;
-    this.ctx.decodeAudioData(
-      this.musicData.slice(0),
-      (buf) => {
-        this.musicBuffer = buf;
-        this.musicData = null;
-        this._decoding = false;
-        if (this.musicPending) {
-          this.musicPending = false;
-          this.startMusic();
-        }
-      },
-      () => {
-        // 个别移动端 WebView 解码失败时，回退到原生 <audio> 播放
-        this._decoding = false;
-        this._decodeFailed = true;
-        if (this.musicPending) {
-          this.musicPending = false;
-          this._startMusicFallback();
-        }
+    const onFail = () => {
+      // 个别移动端 WebView 解码失败时，回退到原生 <audio> 播放
+      this._decoding = false;
+      this._decodeFailed = true;
+      if (this.musicPending) {
+        this.musicPending = false;
+        this._startMusicFallback();
       }
-    );
+    };
+    try {
+      this.ctx.decodeAudioData(
+        this.musicData.slice(0),
+        (buf) => {
+          this.musicBuffer = buf;
+          this.musicData = null;
+          this._decoding = false;
+          if (this.musicPending) {
+            this.musicPending = false;
+            this.startMusic();
+          }
+        },
+        onFail
+      );
+    } catch (e) {
+      onFail();
+    }
   }
 
   // 切换音效模式：二选一，互斥播放
   setMode(mode) {
     const next = mode === 'accent' ? 'accent' : 'default';
     this.mode = next;
-    localStorage.setItem(MODE_KEY, next);
     if (this.sfx) {
       const t = this.ctx.currentTime;
       this.sfx.gain.cancelScheduledValues(t);
       this.sfx.gain.setTargetAtTime(next === 'default' ? 1 : 0, t, 0.05);
     }
-    if (next === 'accent') this.startMusic();
-    else this.stopMusic();
+    if (next === 'accent') {
+      this._applyAudioSession();
+      if (this.ctx && this.ctx.state === 'suspended') {
+        const p = this.ctx.resume();
+        if (p && p.then) p.then(() => this._notifyRunning()).catch(() => {});
+      }
+      this.startMusic();
+    } else {
+      this.stopMusic();
+    }
   }
 
   // 从头播放背景音乐（仅「点缀音效」模式生效，不循环）
@@ -148,6 +179,10 @@ export class AudioEngine {
       return;
     }
     this.musicPending = false;
+    if (this.ctx.state === 'suspended') {
+      const p = this.ctx.resume();
+      if (p && p.then) p.then(() => this._notifyRunning()).catch(() => {});
+    }
     this.stopMusic();
     const src = this.ctx.createBufferSource();
     src.buffer = this.musicBuffer;

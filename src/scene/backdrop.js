@@ -1,9 +1,15 @@
 import * as THREE from 'three';
 
-// 参考图坐标系 1024×512，画布按 2 倍超采样绘制
+// 参考图坐标系 1024×512；移动端 1 倍超采样且跳过 Canvas 模糊滤镜，加快首屏绘制
 const REF_W = 1024;
 const REF_H = 512;
-const S = 2;
+const COARSE = typeof window !== 'undefined' && (window.matchMedia('(pointer: coarse)').matches || Math.min(window.screen.width, window.screen.height) <= 480);
+const S = COARSE ? 1 : 1.5;
+
+// 统一设置画布模糊滤镜：移动端直接跳过（ctx.filter 在手机上非常耗时）
+function setBlur(ctx, px) {
+  if (!COARSE) ctx.filter = `blur(${px}px)`;
+}
 
 // 最终镜头参数（与 main.js 中 FINAL_CAM 对齐）
 const CAM_Y = 6.065;
@@ -57,7 +63,7 @@ function drawMoon(ctx) {
   // 月牙边缘一点暖光
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  ctx.filter = 'blur(2.4px)';
+  setBlur(ctx, 2.4);
   ctx.strokeStyle = 'rgba(255,226,160,0.35)';
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -99,7 +105,7 @@ function drawMoon(ctx) {
 
   // 右上角长流星痕
   ctx.save();
-  ctx.filter = 'blur(0.6px)';
+  setBlur(ctx, 0.6);
   const sg = ctx.createLinearGradient(864, 62, 1026, 52);
   sg.addColorStop(0, 'rgba(200,220,255,0)');
   sg.addColorStop(0.3, 'rgba(225,238,255,0.5)');
@@ -159,7 +165,7 @@ function drawMountain(ctx, pts, opt) {
   hg.addColorStop(1, 'rgba(90,115,175,0)');
   ctx.fillStyle = hg;
   ctx.fillRect(0, minY - 10, REF_W, 110);
-  ctx.filter = 'blur(3px)';
+  setBlur(ctx, 3);
   for (let i = 0; i < 16; i++) {
     const px = rnd() * REF_W;
     const py = minY + 12 + rnd() * 90;
@@ -175,7 +181,7 @@ function drawMountain(ctx, pts, opt) {
 
   // 山脊线柔光
   ctx.save();
-  ctx.filter = 'blur(1.6px)';
+  setBlur(ctx, 1.6);
   ctx.strokeStyle = ridgeLight;
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -203,7 +209,7 @@ function drawPine(ctx, rnd, x, baseY, h, w, o = {}) {
   } = o;
   ctx.save();
   ctx.globalAlpha = alpha;
-  if (blur > 0) ctx.filter = `blur(${blur}px)`;
+  if (blur > 0) setBlur(ctx, blur);
   const tiers = Math.max(8, Math.round(h / 8));
   ctx.lineCap = 'round';
 
@@ -720,7 +726,7 @@ function drawMid(ctx) {
     ctx.closePath();
     ctx.fill();
     // 坡顶高光
-    ctx.filter = 'blur(1.6px)';
+    setBlur(ctx, 1.6);
     ctx.strokeStyle = 'rgba(130,158,214,0.32)';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
