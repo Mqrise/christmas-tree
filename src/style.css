@@ -467,57 +467,10 @@ body.alive #btn-replay {
   pointer-events: auto;
 }
 
-/* 竖屏：代码诗左上角小号半透明，标题在底部居中 */
+/* 竖屏：手机端隐藏代码诗面板，避免遮挡圣诞树生成过程；标题在底部居中 */
 @media (max-aspect-ratio: 1/1), (max-width: 719px) {
   #poem-panel {
-    left: 10px;
-    top: calc(env(safe-area-inset-top, 0px) + 58px);
-    transform: none;
-    width: min(54vw, 270px);
-    max-height: 36vh;
-    overflow: hidden;
-    padding: 8px 12px 14px 10px;
-    border-radius: 10px;
-    background: linear-gradient(90deg, rgba(4, 8, 20, 0.46) 0%, rgba(4, 8, 20, 0.24) 72%, transparent 100%);
-    font-size: 9.8px;
-    line-height: 1.62;
-    opacity: 0;
-  }
-
-  #poem-panel.visible {
-    opacity: 0.9;
-  }
-
-  /* 竖屏进入最终画面后淡出代码面板，避免遮挡树顶与五角星 */
-  body.alive #poem-panel {
-    opacity: 0;
-    transition: opacity 1.2s ease;
-  }
-
-  #poem-panel::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 34px;
-    background: linear-gradient(to bottom, transparent, rgba(6, 11, 31, 0.75));
-  }
-
-  .poem-head {
-    padding-right: 20px;
-    padding-bottom: 5px;
-    margin-bottom: 6px;
-    font-size: 1.05em;
-  }
-
-  .poem-row {
-    gap: 8px;
-  }
-
-  .poem-cursor {
-    width: 6px;
-    height: 0.95em;
+    display: none;
   }
 
   #title-block {
@@ -601,10 +554,6 @@ body.alive #btn-replay {
     font-size: 12px;
     margin-top: 6px;
   }
-  #poem-panel {
-    font-size: 10px;
-    line-height: 1.6;
-  }
   #btn-replay {
     right: 10px;
     bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
@@ -622,6 +571,37 @@ body.alive #btn-replay {
     font-size: 13px;
     line-height: 1.8;
   }
+}
+
+/* 触屏手机横屏：同样隐藏代码诗面板，避免遮挡树体 */
+@media (max-height: 520px) and (orientation: landscape) and (pointer: coarse) {
+  #poem-panel {
+    display: none;
+  }
+}
+
+/* 移动端音频被浏览器拦截时的提示（轻触任意处即可恢复） */
+#audio-hint {
+  position: absolute;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 20vh);
+  transform: translateX(-50%) translateY(6px);
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 216, 154, 0.35);
+  background: rgba(10, 18, 40, 0.72);
+  color: #ffe9c4;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.4s ease, transform 0.4s ease;
+  pointer-events: none;
+}
+
+#audio-hint.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }
 
 /* 弹窗 */

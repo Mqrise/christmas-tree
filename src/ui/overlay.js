@@ -36,6 +36,7 @@ export function createOverlay({ onReplay, onToggleSound, onModeChange, mode = 'd
   const poemPanel = document.getElementById('poem-panel');
   const poemLines = document.getElementById('poem-lines');
   const hint = document.getElementById('hint');
+  const audioHint = document.getElementById('audio-hint');
   const flash = document.getElementById('flash');
   const btnSound = document.getElementById('btn-sound');
   const btnReplay = document.getElementById('btn-replay');
@@ -339,6 +340,13 @@ export function createOverlay({ onReplay, onToggleSound, onModeChange, mode = 'd
     hideHint() {
       if (!hint) return;
       hint.classList.remove('visible');
+    },
+    // 移动端音频被浏览器拦截时的轻触提示
+    showAudioHint() {
+      if (audioHint) audioHint.classList.add('visible');
+    },
+    hideAudioHint() {
+      if (audioHint) audioHint.classList.remove('visible');
     },
     setFlash(v) {
       flash.style.opacity = String(Math.max(0, Math.min(1, v)));

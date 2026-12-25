@@ -137,10 +137,10 @@
 
 ### 5.8 代码结构
 
-代码直接放在当前工作区根目录（`christmas -tree-vue/`），Vite 只以 `index.html` 为入口。开发期的参考图与参考视频已在开发完成后清理，不再保留在仓库中（见 11.5）；运行与构建仅依赖 `src/` 内的本地资源。
+代码直接放在当前工作区根目录（`christmas-tree/`），Vite 只以 `index.html` 为入口。开发期的参考图与参考视频已在开发完成后清理，不再保留在仓库中（见 11.5）；运行与构建仅依赖 `src/` 内的本地资源。
 
 ```
-christmas -tree-vue/        # 即仓库根目录（GitHub 仓库名 christmas-tree）
+christmas-tree/             # 即仓库根目录（GitHub 仓库名 christmas-tree）
   index.html
   vite.config.js            # base: './'
   package.json

@@ -7,10 +7,11 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GRAIN_SHADER } from '../shaders/post.js';
 
 // 画质档位：初始按设备特征选择，运行中帧率过低只降不升
+// 所有档位 resScale 固定 1.0，降档只减粒子数与泛光，不降低分辨率，避免手机端画面发糊
 export const TIERS = [
-  { name: 'high', dprCap: 2.0, resScale: 1.0, snow: 3200, treeTotal: 15000, grain: 0.018, bloom: 0.36 },
-  { name: 'mid', dprCap: 1.5, resScale: 0.9, snow: 2400, treeTotal: 11500, grain: 0.0, bloom: 0.34 },
-  { name: 'low', dprCap: 1.25, resScale: 0.75, snow: 1600, treeTotal: 8000, grain: 0.0, bloom: 0.32 },
+  { name: 'high', dprCap: 2.0, resScale: 1.0, snow: 3200, treeTotal: 15000, grain: 0.018, bloom: 0.36, bloomRadius: 0.42 },
+  { name: 'mid', dprCap: 1.75, resScale: 1.0, snow: 2400, treeTotal: 11500, grain: 0.0, bloom: 0.32, bloomRadius: 0.38 },
+  { name: 'low', dprCap: 1.5, resScale: 1.0, snow: 1500, treeTotal: 9000, grain: 0.0, bloom: 0.28, bloomRadius: 0.34 },
 ];
 
 export function pickInitialTier() {
@@ -60,6 +61,8 @@ export class StageRenderer {
 
     this._fpsTime = 0;
     this._fpsFrames = 0;
+    this._warmup = 0;
+    this._lowStreak = 0;
     this._size = new THREE.Vector2(1, 1);
     this._applyTier();
   }
@@ -81,6 +84,7 @@ export class StageRenderer {
   setTier(index) {
     if (index === this.tierIndex || index < 0 || index >= TIERS.length) return;
     this.tierIndex = index;
+    this._lowStreak = 0;
     this._applyTier();
     this.setSize(this._size.x, this._size.y);
     this.onTierChange(this.tier);
@@ -89,6 +93,7 @@ export class StageRenderer {
   _applyTier() {
     const t = this.tier;
     this.bloomPass.strength = t.bloom;
+    this.bloomPass.radius = t.bloomRadius;
     this.grainPass.uniforms.uGrain.value = t.grain;
     this.grainPass.enabled = t.grain > 0;
   }
@@ -98,15 +103,20 @@ export class StageRenderer {
     this.renderPass.camera = camera;
     this.grainPass.uniforms.uTime.value = time;
 
-    // 帧率监测：每 2 秒统计一次，低于 40fps 自动降档
+    // 帧率监测：跳过首帧编译/加载阶段，连续两个 2 秒窗口低于 38fps 才降档（只降粒子数，不降分辨率）
+    this._warmup += dt;
     this._fpsTime += dt;
     this._fpsFrames += 1;
     if (this._fpsTime >= 2.0) {
       const fps = this._fpsFrames / this._fpsTime;
       this._fpsTime = 0;
       this._fpsFrames = 0;
-      if (fps < 40 && this.tierIndex < TIERS.length - 1) {
-        this.setTier(this.tierIndex + 1);
+      if (this._warmup >= 3.5) {
+        if (fps < 38) this._lowStreak += 1;
+        else this._lowStreak = 0;
+        if (this._lowStreak >= 2 && this.tierIndex < TIERS.length - 1) {
+          this.setTier(this.tierIndex + 1);
+        }
       }
     }
 

@@ -123,11 +123,25 @@ function main() {
 
   const overlay = createOverlay({
     onReplay: () => replay(),
-    onToggleSound: (muted) => audio.setMuted(muted),
+    onToggleSound: (muted) => {
+      audio.setMuted(muted);
+      if (muted) overlay.hideAudioHint();
+    },
     onModeChange: (mode) => audio.setMode(mode),
     mode: audio.mode,
   });
   overlay.setMuted(audio.muted);
+
+  // 移动端音频解锁：任意触摸/点击/按键都尝试恢复 AudioContext（浏览器要求必须在用户手势内）
+  const tryUnlockAudio = () => audio.unlock();
+  ['pointerdown', 'touchstart', 'click', 'keydown'].forEach((ev) => {
+    window.addEventListener(ev, tryUnlockAudio, { passive: true });
+  });
+  // 微信内置浏览器：JSBridge 就绪后再尝试恢复一次
+  const onWeChatReady = () => audio.resume();
+  if (window.WeixinJSBridge) onWeChatReady();
+  else document.addEventListener('WeixinJSBridgeReady', onWeChatReady, false);
+  audio.onRunning = () => overlay.hideAudioHint();
 
   const input = new InputController(canvas, {
     onTap: (x, y) => {
@@ -778,6 +792,10 @@ function main() {
       audio.unlock();
       // 点击开始即播放背景音乐（仅「点缀音效」模式生效）
       audio.startMusic();
+      // 若音频仍被浏览器拦截（AudioContext 处于 suspended），提示轻触屏幕开启声音
+      setTimeout(() => {
+        if (!audio.muted && audio.ctx && audio.ctx.state !== 'running') overlay.showAudioHint();
+      }, 700);
       timeline.go('GIFT_CLOSED');
     },
   });
