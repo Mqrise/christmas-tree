@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#060b1f" />
+    <meta name="description" content="输入你的名字，打开属于你的 3D 粒子圣诞树" />
+    <title>Merry Christmas · 你的专属圣诞树</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060b1f'/%3E%3Cpath d='M32 8l6.5 14.5L54 24l-11 10.5L46 50 32 42 18 50l3-15.5L10 24l15.5-1.5z' fill='%23ffd27a'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <canvas id="stage" aria-label="3D 粒子圣诞树"></canvas>
+    <div id="flash"></div>
+
+    <div id="ui">
+      <div id="topbar">
+        <span></span>
+        <div class="topbar-actions">
+          <div id="sound-mode" class="mode-switch" role="group" aria-label="音效模式">
+            <button id="mode-default" class="mode-opt" type="button">默认音效</button>
+            <button id="mode-accent" class="mode-opt" type="button">点缀音效</button>
+          </div>
+          <button id="btn-sound" class="icon-btn" type="button" aria-label="关闭声音">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" />
+              <g class="wave">
+                <path d="M15.5 9a4.2 4.2 0 0 1 0 6" />
+                <path d="M18 6.6a7.6 7.6 0 0 1 0 10.8" />
+              </g>
+              <g class="slash">
+                <path d="M15.5 9.5l5 5" />
+                <path d="M20.5 9.5l-5 5" />
+              </g>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="hint"></div>
+
+      <aside id="poem-panel" aria-label="snowmail.js">
+        <div class="poem-head">snowmail.js</div>
+        <div id="poem-lines"></div>
+      </aside>
+
+      <div id="alive-ui">
+        <div id="title-block">
+          <div id="title-script" aria-label="Merry Christmas"></div>
+          <div id="title-to" class="title-fade"><span class="to-label">TO:</span> <span id="title-name"></span></div>
+          <div id="blessing" class="title-fade"><span class="dia">·</span> <span id="blessing-text"></span> <span class="dia">·</span></div>
+          <div id="alive-hint" class="alive-hint"></div>
+        </div>
+
+        <button id="btn-replay" class="chip" type="button">重播礼盒</button>
+      </div>
+
+      <div id="confession" aria-live="polite"></div>
+    </div>
+
+    <div id="modal">
+      <form id="modal-form" autocomplete="off">
+        <div class="modal-star" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="34" height="34" fill="#ffd27a">
+            <path d="M32 4l7.6 16.8L58 23.2 44.2 35.6 48 54 32 44.6 16 54l3.8-18.4L6 23.2l18.4-2.4z" />
+          </svg>
+        </div>
+        <h1 class="modal-title">Merry Christmas</h1>
+        <p class="modal-sub">雪夜已至，请留下你的名字<br />这棵圣诞树为你而亮</p>
+        <label class="sr-only" for="name-input">你的名字</label>
+        <input
+          id="name-input"
+          type="text"
+          maxlength="12"
+          placeholder="输入你的名字"
+          enterkeyhint="done"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+        <button id="btn-start" type="submit">开启我的圣诞</button>
+        <p class="modal-note">建议开启声音 · 星光将自动开启 · 轻触整棵树会有惊喜</p>
+      </form>
+    </div>
+
+    <div id="fallback" hidden>
+      <div class="fallback-card">
+        <h2>Merry Christmas</h2>
+        <p>当前浏览器暂不支持 WebGL 2，无法播放 3D 圣诞树动画。</p>
+        <p>请换用微信最新版、Chrome 或 Safari 打开本页面。</p>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

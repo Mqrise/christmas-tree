@@ -1,0 +1,115 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { GRAIN_SHADER } from '../shaders/post.js';
+
+// 画质档位：初始按设备特征选择，运行中帧率过低只降不升
+export const TIERS = [
+  { name: 'high', dprCap: 2.0, resScale: 1.0, snow: 3200, treeTotal: 15000, grain: 0.018, bloom: 0.36 },
+  { name: 'mid', dprCap: 1.5, resScale: 0.9, snow: 2400, treeTotal: 11500, grain: 0.0, bloom: 0.34 },
+  { name: 'low', dprCap: 1.25, resScale: 0.75, snow: 1600, treeTotal: 8000, grain: 0.0, bloom: 0.32 },
+];
+
+export function pickInitialTier() {
+  const params = new URLSearchParams(location.search);
+  const forced = params.get('quality');
+  if (forced) {
+    const i = TIERS.findIndex((t) => t.name === forced);
+    if (i >= 0) return i;
+  }
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  const mem = navigator.deviceMemory || 8;
+  const cores = navigator.hardwareConcurrency || 8;
+  const small = Math.min(window.screen.width, window.screen.height) <= 480;
+  let idx = 0;
+  if (coarse || small) idx = 1;
+  if (mem <= 4 || cores <= 4) idx = Math.max(idx, 1);
+  if (coarse && (mem <= 3 || cores <= 4)) idx = 2;
+  return idx;
+}
+
+export class StageRenderer {
+  constructor(canvas, { onTierChange } = {}) {
+    this.canvas = canvas;
+    this.onTierChange = onTierChange || (() => {});
+    this.tierIndex = pickInitialTier();
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false,
+      alpha: false,
+      powerPreference: 'high-performance',
+      stencil: false,
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+
+    this.composer = new EffectComposer(this.renderer);
+    this.renderPass = new RenderPass(new THREE.Scene(), new THREE.PerspectiveCamera());
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.36, 0.42, 0.8);
+    this.grainPass = new ShaderPass(GRAIN_SHADER);
+    this.outputPass = new OutputPass();
+    this.composer.addPass(this.renderPass);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(this.outputPass);
+    this.composer.addPass(this.grainPass);
+
+    this._fpsTime = 0;
+    this._fpsFrames = 0;
+    this._size = new THREE.Vector2(1, 1);
+    this._applyTier();
+  }
+
+  get tier() {
+    return TIERS[this.tierIndex];
+  }
+
+  setSize(width, height) {
+    this._size.set(width, height);
+    const t = this.tier;
+    const dpr = Math.min(window.devicePixelRatio || 1, t.dprCap) * t.resScale;
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(width, height);
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(width, height);
+  }
+
+  setTier(index) {
+    if (index === this.tierIndex || index < 0 || index >= TIERS.length) return;
+    this.tierIndex = index;
+    this._applyTier();
+    this.setSize(this._size.x, this._size.y);
+    this.onTierChange(this.tier);
+  }
+
+  _applyTier() {
+    const t = this.tier;
+    this.bloomPass.strength = t.bloom;
+    this.grainPass.uniforms.uGrain.value = t.grain;
+    this.grainPass.enabled = t.grain > 0;
+  }
+
+  render(scene, camera, dt, time) {
+    this.renderPass.scene = scene;
+    this.renderPass.camera = camera;
+    this.grainPass.uniforms.uTime.value = time;
+
+    // 帧率监测：每 2 秒统计一次，低于 40fps 自动降档
+    this._fpsTime += dt;
+    this._fpsFrames += 1;
+    if (this._fpsTime >= 2.0) {
+      const fps = this._fpsFrames / this._fpsTime;
+      this._fpsTime = 0;
+      this._fpsFrames = 0;
+      if (fps < 40 && this.tierIndex < TIERS.length - 1) {
+        this.setTier(this.tierIndex + 1);
+      }
+    }
+
+    this.composer.render();
+  }
+}
