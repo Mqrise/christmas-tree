@@ -22,11 +22,20 @@ export class AudioEngine {
       // 忽略
     }
     this.unlocked = false;
-    // 点缀音效（背景音乐）：使用原生 <audio> 播放（移动端最稳），一次性播放、不循环
+    // 点缀音效（背景音乐）：优先 WebAudio 解码缓冲播放（起播无流式缓冲等待），失败时回退原生 <audio>
     this.musicUrl = null;
+    this.musicData = null;
+    this.musicBuffer = null;
+    this.musicGain = null;
+    this.musicSource = null;
+    this._decoding = false;
+    this._decodeFailed = false;
+    this._fetchTried = 0;
     this._audioEl = null;
-    this._musicWanted = false;
+    this._fallbackActive = false;
+    this._fallbackTimer = 0;
     this._musicShouldPlay = false;
+    this._musicWanted = false;
     this._musicWasPlaying = false;
     this.onRunning = null;
     this._applyAudioSession();
@@ -43,14 +52,13 @@ export class AudioEngine {
 
   _notifyRunning() {
     if (!this.ctx || this.ctx.state !== 'running') return;
+    this._tryDecodeMusic();
     if (this.onRunning) this.onRunning();
   }
 
   // 必须在用户手势中调用；可重复调用（会尝试恢复被挂起的 AudioContext）
   unlock() {
     this._applyAudioSession();
-    // 首次用户手势内创建音频元素，满足部分移动端浏览器的严格策略
-    if (this.musicUrl) this._ensureAudioEl();
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
@@ -64,6 +72,10 @@ export class AudioEngine {
       this.sfx = this.ctx.createGain();
       this.sfx.gain.value = this.mode === 'default' ? 1 : 0;
       this.sfx.connect(this.master);
+      // 背景音乐总线
+      this.musicGain = this.ctx.createGain();
+      this.musicGain.gain.value = 0.9;
+      this.musicGain.connect(this.master);
       this.master.connect(comp);
       comp.connect(this.ctx.destination);
       this.noiseBuffer = this._makeNoise();
@@ -76,10 +88,10 @@ export class AudioEngine {
       this._notifyRunning();
     }
     this.unlocked = true;
-    // 点缀音效应播放但当前处于暂停/被拦截状态时，在下一次用户手势里重试
-    if (this.mode === 'accent') {
+    // 点缀音效应播放但尚未响时（被拦截/解码中/上下文被挂起），在下一次用户手势里重试
+    if (this.mode === 'accent' && this._musicShouldPlay && !this._isPlaying()) {
       const el = this._audioEl;
-      const stalled = el && this._musicShouldPlay && el.paused && !el.ended;
+      const stalled = el && this._fallbackActive && el.paused && !el.ended;
       if (this._musicWanted || stalled) {
         this._musicWanted = false;
         this.startMusic();
@@ -87,12 +99,60 @@ export class AudioEngine {
     }
   }
 
-  // 预取背景音乐：延后到页面加载完成后的空闲时间创建 <audio>，避免与首屏资源抢带宽
+  // 立即开始下载背景音乐（异步，不阻塞首屏），供解码为 AudioBuffer 后即时起播
   preloadMusic(url) {
     this.musicUrl = url;
-    const warm = () => this._ensureAudioEl();
-    if (document.readyState === 'complete') setTimeout(warm, 900);
-    else window.addEventListener('load', () => setTimeout(warm, 900), { once: true });
+    this._fetchMusic();
+  }
+
+  _fetchMusic() {
+    if (!this.musicUrl || this.musicData || this.musicBuffer) return;
+    const attempt = () => {
+      fetch(this.musicUrl)
+        .then((r) => {
+          if (!r.ok) throw new Error('fetch failed');
+          return r.arrayBuffer();
+        })
+        .then((buf) => {
+          this.musicData = buf;
+          this._tryDecodeMusic();
+        })
+        .catch(() => {
+          if (this._fetchTried < 1) {
+            this._fetchTried += 1;
+            setTimeout(attempt, 1200);
+          }
+        });
+    };
+    attempt();
+  }
+
+  _tryDecodeMusic() {
+    if (this._decodeFailed || !this.ctx || !this.musicData || this.musicBuffer || this._decoding) return;
+    // 等 AudioContext 恢复运行后再解码，避免 iOS 在 suspended 状态解码失败
+    if (this.ctx.state !== 'running') return;
+    this._decoding = true;
+    const onFail = () => {
+      this._decoding = false;
+      this._decodeFailed = true;
+      if (this._musicShouldPlay && this.mode === 'accent') this._startFallbackPlay();
+    };
+    try {
+      this.ctx.decodeAudioData(
+        this.musicData.slice(0),
+        (buf) => {
+          this.musicBuffer = buf;
+          this.musicData = null;
+          this._decoding = false;
+          if (this._musicShouldPlay && this.mode === 'accent' && !this._fallbackActive) {
+            this._playBuffer();
+          }
+        },
+        onFail
+      );
+    } catch (e) {
+      onFail();
+    }
   }
 
   _ensureAudioEl() {
@@ -107,6 +167,88 @@ export class AudioEngine {
     el.muted = this.muted;
     this._audioEl = el;
     return el;
+  }
+
+  _isPlaying() {
+    if (this.musicSource && this.ctx && this.ctx.state === 'running') return true;
+    if (this._fallbackActive && this._audioEl && !this._audioEl.paused && !this._audioEl.ended) return true;
+    return false;
+  }
+
+  _stopBuffer() {
+    if (!this.musicSource) return;
+    const src = this.musicSource;
+    this.musicSource = null;
+    try {
+      src.stop();
+    } catch (e) {
+      // 已停止则忽略
+    }
+  }
+
+  _pauseFallback() {
+    if (!this._audioEl || this._audioEl.paused) return;
+    try {
+      this._audioEl.pause();
+    } catch (e) {
+      // 忽略
+    }
+  }
+
+  // 用已解码的 AudioBuffer 立即起播（不循环）
+  _playBuffer() {
+    if (!this.ctx || !this.musicBuffer || !this.musicGain) return false;
+    try {
+      if (this.ctx.state === 'suspended') {
+        const p = this.ctx.resume();
+        if (p && p.then) p.then(() => this._notifyRunning()).catch(() => {});
+      }
+      this._stopBuffer();
+      this._pauseFallback();
+      this._fallbackActive = false;
+      clearTimeout(this._fallbackTimer);
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.musicBuffer;
+      src.loop = false;
+      src.connect(this.musicGain);
+      src.onended = () => {
+        if (this.musicSource === src) this.musicSource = null;
+      };
+      this.musicSource = src;
+      src.start(0);
+      this._musicWanted = this.ctx.state !== 'running';
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // 原生 <audio> 流式回退（不循环）
+  _startFallbackPlay() {
+    if (this.mode !== 'accent' || !this.musicUrl) return;
+    const el = this._ensureAudioEl();
+    if (!el) return;
+    this._stopBuffer();
+    this._fallbackActive = true;
+    clearTimeout(this._fallbackTimer);
+    el.muted = this.muted;
+    // 仅在已有元数据时归零，避免未加载完成时设置 currentTime 导致部分移动端播放失败
+    if (el.readyState > 0) {
+      try {
+        el.currentTime = 0;
+      } catch (e) {
+        // 忽略
+      }
+    }
+    const p = el.play();
+    if (p && p.catch) {
+      p.catch(() => {
+        // 被浏览器拦截时记录，等下一次用户手势再重试
+        this._musicWanted = true;
+      });
+    } else {
+      this._musicWanted = false;
+    }
   }
 
   // 切换音效模式：二选一，互斥播放
@@ -133,36 +275,47 @@ export class AudioEngine {
   // 从头播放背景音乐（仅「点缀音效」模式生效，不循环）
   startMusic() {
     if (this.mode !== 'accent') return;
-    const el = this._ensureAudioEl();
-    if (!el) return;
     this._musicShouldPlay = true;
-    el.muted = this.muted;
-    // 仅在已有元数据时归零，避免未加载完成时设置 currentTime 导致部分移动端播放失败
-    if (el.readyState > 0) {
-      try {
-        el.currentTime = 0;
-      } catch (e) {
-        // 忽略
+    this._applyAudioSession();
+    // 1) 已解码好缓冲：WebAudio 立即起播，无流式缓冲等待
+    if (this.musicBuffer && this.ctx) {
+      if (this._playBuffer()) return;
+    }
+    // 2) 尚未解码失败：等待解码完成后自动起播（通常几十毫秒）
+    if (!this._decodeFailed) {
+      if (!this.ctx) {
+        // 浏览器不支持 WebAudio：直接走原生 audio
+        this._startFallbackPlay();
+        return;
       }
+      this._musicWanted = true;
+      if (!this.musicData) this._fetchMusic();
+      if (this.ctx) {
+        if (this.ctx.state === 'suspended') {
+          const p = this.ctx.resume();
+          if (p && p.then) p.then(() => this._notifyRunning()).catch(() => {});
+        }
+        this._tryDecodeMusic();
+      }
+      // 兜底：若 1.2 秒后仍拿不到解码缓冲（网络过慢/解码失败），改用原生 audio 流式播放
+      clearTimeout(this._fallbackTimer);
+      this._fallbackTimer = setTimeout(() => {
+        if (this.mode !== 'accent' || !this._musicShouldPlay || this.musicBuffer) return;
+        this._startFallbackPlay();
+      }, 1200);
+      return;
     }
-    const p = el.play();
-    if (p && p.catch) {
-      p.catch(() => {
-        // 被浏览器拦截时记录，等下一次用户手势再重试
-        this._musicWanted = true;
-      });
-    }
+    // 3) 解码失败：直接原生 audio 回退
+    this._startFallbackPlay();
   }
 
   stopMusic() {
-    this._musicWanted = false;
     this._musicShouldPlay = false;
-    if (!this._audioEl) return;
-    try {
-      this._audioEl.pause();
-    } catch (e) {
-      // 忽略
-    }
+    this._musicWanted = false;
+    this._fallbackActive = false;
+    clearTimeout(this._fallbackTimer);
+    this._stopBuffer();
+    this._pauseFallback();
   }
 
   setMuted(muted) {
